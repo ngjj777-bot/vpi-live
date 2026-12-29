@@ -772,7 +772,7 @@ function redrawFace(force = false) {
   lastFaceKey = key;
 
   fctx.clearRect(0, 0, 512, 512);
-  const isHappy = faceState.smile > 0.52 && faceState.jawOpen > 0.28;
+  const isHappy = false;
   drawEye(156, 224, faceState.blinkL, isHappy, faceState.gazeX, faceState.gazeY, -1, faceState.wide);
   drawEye(356, 224, faceState.blinkR, isHappy, faceState.gazeX, faceState.gazeY, 1, faceState.wide);
   drawMouth(256, 302, faceState.jawOpen, faceState.smile);
@@ -897,30 +897,9 @@ function processTracking(now) {
     const bs = {};
     for (let i = 0; i < cats.length; i++) bs[cats[i].categoryName] = cats[i].score;
 
-    // Glasses-friendly blink detection: conservative thresholds + Schmitt-trigger hysteresis
-    const mapBlink = (v) => THREE.MathUtils.clamp((v - 0.24) / 0.28, 0, 1);
-    let bL = mapBlink(bs.eyeBlinkLeft || 0);
-    let bR = mapBlink(bs.eyeBlinkRight || 0);
-    const lm = res.faceLandmarks && res.faceLandmarks[0];
-    if (lm && lm.length > 390) {
-      const dist = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
-      const earL = dist(159, 145) / (dist(33, 133) + 1e-5);
-      const earR = dist(386, 374) / (dist(362, 263) + 1e-5);
-      // Only treat EAR as closed when eyelids are truly shut (avoids glasses glare at 0.19-0.23)
-      const earToBlink = (ear) => THREE.MathUtils.clamp((0.165 - ear) / 0.06, 0, 1);
-      bL = Math.max(bL, earToBlink(earL));
-      bR = Math.max(bR, earToBlink(earR));
-    }
-    // Use the lower of both eyes for glasses reflection immunity unless deliberately winking hard
-    const bothClosed = Math.min(bL, bR);
-    const avgBlink = (bL + bR) * 0.5;
-    const rawL = Math.abs(bL - bR) < 0.35 ? avgBlink : Math.max(bothClosed, bL * 0.85);
-    const rawR = Math.abs(bL - bR) < 0.35 ? avgBlink : Math.max(bothClosed, bR * 0.85);
-    const applyHyst = (raw, wasClosed) => (wasClosed ? (raw > 0.32 ? 1 : 0) : (raw > 0.62 ? 1 : 0));
-    blinkHold.L = applyHyst(rawL, blinkHold.L === 1);
-    blinkHold.R = applyHyst(rawR, blinkHold.R === 1);
-    target.blinkL = mirrored ? blinkHold.R : blinkHold.L;
-    target.blinkR = mirrored ? blinkHold.L : blinkHold.R;
+    // Eyes stay open (no blinking) — switches only between 咸鱼眼 (half) and 大眼睛 (full)
+    target.blinkL = 0;
+    target.blinkR = 0;
     target.jawOpen = THREE.MathUtils.clamp((bs.jawOpen || 0) * 1.45, 0, 1);
     target.smile = ((bs.mouthSmileLeft || 0) + (bs.mouthSmileRight || 0)) * 0.5;
 
@@ -1066,8 +1045,8 @@ function setPure(on) {
 document.getElementById("btnPure").addEventListener("click", () => setPure(true));
 
 let eyeMode = "auto"; // auto | half | full | closed
-const EYE_LABELS = { auto: "眼型:自动", half: "眼型:半开", full: "眼型:全开", closed: "眼型:闭眼" };
-const EYE_ORDER = ["auto", "half", "full", "closed"];
+const EYE_LABELS = { auto: "眼型:自动", half: "眼型:咸鱼眼", full: "眼型:大眼睛" };
+const EYE_ORDER = ["auto", "half", "full"];
 const btnEyes = document.getElementById("btnEyes");
 btnEyes.addEventListener("click", () => {
   eyeMode = EYE_ORDER[(EYE_ORDER.indexOf(eyeMode) + 1) % EYE_ORDER.length];
@@ -1248,9 +1227,8 @@ function animate(now) {
   antSpring.rx = THREE.MathUtils.clamp(antSpring.rx + antSpring.vx * dt, -0.55, 0.55);
   antennaPivot.rotation.set(antSpring.rx, 0, antSpring.rz);
 
-  const forceClosed = eyeMode === "closed" || (manualOverride && manualOverride.eyeMode === "closed");
-  faceState.blinkL = forceClosed ? 1 : smooth.blinkL;
-  faceState.blinkR = forceClosed ? 1 : smooth.blinkR;
+  faceState.blinkL = 0;
+  faceState.blinkR = 0;
   faceState.jawOpen = smooth.jawOpen;
   faceState.smile = smooth.smile;
   faceState.gazeX = smooth.gazeX;

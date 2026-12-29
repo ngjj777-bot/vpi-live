@@ -1,0 +1,1172 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>白团子 3D 实时动捕 V皮</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body {
+    margin: 0; padding: 0; width: 100%; height: 100%;
+    overflow: hidden; background: #141720;
+    font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", sans-serif;
+    touch-action: none; user-select: none; -webkit-user-select: none;
+  }
+  #canvasWrap {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+    background: #141720;
+  }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  #statusBar {
+    position: fixed; left: 50%; top: max(12px, env(safe-area-inset-top));
+    transform: translateX(-50%);
+    display: flex; align-items: center; gap: 7px;
+    padding: 7px 14px; border-radius: 999px;
+    background: rgba(16, 19, 28, 0.72);
+    border: 1px solid rgba(255,255,255,0.12);
+    backdrop-filter: blur(10px);
+    color: #f3f5fa; font-size: 13px; font-weight: 500;
+    max-width: 92vw; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    z-index: 10; transition: opacity .22s, transform .22s;
+  }
+  #dot {
+    width: 8px; height: 8px; border-radius: 50%;
+    background: #8a94a6; flex-shrink: 0;
+  }
+  #dot.live { background: #2ee56d; box-shadow: 0 0 8px #2ee56d; }
+  #dot.loading { background: #ffc826; animation: pulse 1s infinite; }
+  #dot.err { background: #ff5252; }
+  @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.3} }
+
+  #pipWrap {
+    position: fixed; right: 12px; top: max(54px, calc(env(safe-area-inset-top) + 46px));
+    width: 104px; height: 138px; border-radius: 14px; overflow: hidden;
+    border: 2px solid rgba(255,255,255,0.22);
+    background: #0b0d12; z-index: 9;
+    display: none; box-shadow: 0 6px 20px rgba(0,0,0,0.45);
+    transition: opacity .22s;
+  }
+  #pipWrap.show { display: block; }
+  #video {
+    width: 100%; height: 100%; object-fit: cover;
+    transform: scaleX(-1);
+  }
+  #video.unmirrored { transform: none; }
+
+  #controls {
+    position: fixed; left: 50%; bottom: max(12px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    width: min(95vw, 500px);
+    padding: 10px 10px 11px;
+    border-radius: 20px;
+    background: rgba(16, 19, 28, 0.78);
+    border: 1px solid rgba(255,255,255,0.13);
+    backdrop-filter: blur(12px);
+    z-index: 10;
+    display: flex; flex-direction: column; gap: 8px;
+    transition: opacity .22s, transform .22s;
+  }
+  .row {
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 7px;
+  }
+  button {
+    appearance: none; border: 0; border-radius: 999px;
+    padding: 8px 13px; font-size: 13px; font-weight: 600;
+    background: #272c3a; color: #f2f4f8; cursor: pointer;
+    transition: transform .1s, background .15s, color .15s;
+  }
+  button:active { transform: scale(0.95); }
+  button.primary { background: #ffc826; color: #16181f; }
+  button.primary.active { background: #ff5252; color: #fff; }
+  button.on { background: #29b6f6; color: #0c141d; }
+  button.bgBtn { padding: 6px 11px; font-size: 12px; }
+  button.bgBtn.on { background: #ffc826; color: #16181f; }
+
+  body.pure #controls,
+  body.pure #statusBar,
+  body.pure #pipWrap {
+    opacity: 0; pointer-events: none;
+  }
+  body.pure #controls { transform: translateX(-50%) translateY(24px); }
+
+  #pureHint {
+    position: fixed; left: 50%; bottom: max(18px, env(safe-area-inset-bottom));
+    transform: translateX(-50%);
+    padding: 6px 12px; border-radius: 999px;
+    background: rgba(0,0,0,0.45); color: rgba(255,255,255,0.85);
+    font-size: 12px; z-index: 8; pointer-events: none;
+    opacity: 0; transition: opacity .35s;
+  }
+  #pureHint.show { opacity: 1; }
+</style>
+</head>
+<body>
+<div id="canvasWrap"></div>
+
+<div id="statusBar">
+  <span id="dot"></span>
+  <span id="statusText">待机中 · 可点下方开启摄像头动捕，或拖动转头</span>
+</div>
+
+<div id="pipWrap">
+  <video id="video" playsinline muted autoplay></video>
+</div>
+
+<div id="pureHint">双击屏幕任意位置恢复按钮</div>
+
+<div id="controls">
+  <div class="row">
+    <button id="btnCam" class="primary">开启摄像头动捕</button>
+    <button id="btnReset">重置正面</button>
+    <button id="btnDemo">测试动作</button>
+    <button id="btnPure">纯净模式</button>
+  </div>
+  <div class="row">
+    <button class="bgBtn on" data-bg="#141720">黑幕</button>
+    <button class="bgBtn" data-bg="#00FF00">绿幕</button>
+    <button class="bgBtn" data-bg="#0000FF">蓝幕</button>
+    <button class="bgBtn" data-bg="#FFFFFF">白幕</button>
+    <button id="btnMirror" class="bgBtn on">镜像:开</button>
+    <button id="btnPip" class="bgBtn on">小窗:开</button>
+  </div>
+</div>
+
+<script type="module">
+import * as THREE from "https://cdn.jsdelivr.net/npm/three@0.168.0/build/three.module.js";
+
+// ===================== 1. RENDERER & SCENE =====================
+const wrap = document.getElementById("canvasWrap");
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: "high-performance" });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.NoToneMapping;
+wrap.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, window.innerWidth / window.innerHeight, 0.1, 50);
+
+function updateCameraFraming() {
+  const aspect = window.innerWidth / window.innerHeight;
+  camera.aspect = aspect;
+  // Ensure full mascot (arms + antenna + feet) fits cleanly with generous margin on narrow mobile portrait screens!
+  const zDist = aspect < 0.8 ? Math.max(7.6, 5.55 / aspect) : 6.5;
+  camera.position.set(0, 0.14, zDist);
+  camera.lookAt(0, 0.08, 0);
+  camera.updateProjectionMatrix();
+}
+updateCameraFraming();
+
+// Bright vibrant flat 2D cel-shading lights (Three.js r168 uses physically scaled light intensities, so 2.2+ hits pure #FFFFFF & #FFC826!)
+const ambLight = new THREE.AmbientLight(0xffffff, 2.35);
+scene.add(ambLight);
+const dirLight = new THREE.DirectionalLight(0xffffff, 1.45);
+dirLight.position.set(2.2, 4.8, 5.5);
+scene.add(dirLight);
+
+// 2-step crisp cel gradient texture
+function makeToonGradient(shadowVal = 218) {
+  const data = new Uint8Array([
+    shadowVal, shadowVal, shadowVal, 255,
+    shadowVal, shadowVal, shadowVal, 255,
+    255, 255, 255, 255,
+    255, 255, 255, 255,
+    255, 255, 255, 255
+  ]);
+  const tex = new THREE.DataTexture(data, 5, 1, THREE.RGBAFormat);
+  tex.minFilter = THREE.NearestFilter;
+  tex.magFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+const gradWhite = makeToonGradient(232);
+const gradYellow = makeToonGradient(224);
+const gradColor = makeToonGradient(215);
+const gradDark = makeToonGradient(195);
+
+const matWhite = new THREE.MeshToonMaterial({ color: 0xffffff, gradientMap: gradWhite });
+const matYellow = new THREE.MeshToonMaterial({ color: 0xffc826, gradientMap: gradYellow });
+const matYellowHem = new THREE.MeshToonMaterial({ color: 0xf7be18, gradientMap: gradYellow });
+const matOrange = new THREE.MeshToonMaterial({ color: 0xf57c1f, gradientMap: gradColor });
+const matCharcoal = new THREE.MeshToonMaterial({ color: 0x4b4e54, gradientMap: gradDark });
+const matRed = new THREE.MeshToonMaterial({ color: 0xe53935, gradientMap: gradColor });
+const matCyan = new THREE.MeshToonMaterial({ color: 0x29b6f6, gradientMap: gradColor });
+const matBelt = new THREE.MeshToonMaterial({ color: 0x5c616c, gradientMap: gradDark });
+const matDarkGray = new THREE.MeshToonMaterial({ color: 0x3b3f47, gradientMap: gradDark });
+const matOutline = new THREE.MeshBasicMaterial({ color: 0x16181d, side: THREE.BackSide });
+const matLine = new THREE.MeshBasicMaterial({ color: 0x16181d });
+
+// Smooth normal-extruded inverted-hull outline helper
+function createOutlineGeometry(srcGeo, thickness) {
+  const geo = srcGeo.clone();
+  geo.computeVertexNormals();
+  const pos = geo.attributes.position;
+  const norm = geo.attributes.normal;
+  const map = new Map();
+  for (let i = 0; i < pos.count; i++) {
+    const key = Math.round(pos.getX(i) * 500) + "," + Math.round(pos.getY(i) * 500) + "," + Math.round(pos.getZ(i) * 500);
+    let acc = map.get(key);
+    if (!acc) { acc = [0, 0, 0]; map.set(key, acc); }
+    acc[0] += norm.getX(i);
+    acc[1] += norm.getY(i);
+    acc[2] += norm.getZ(i);
+  }
+  for (let i = 0; i < pos.count; i++) {
+    const key = Math.round(pos.getX(i) * 500) + "," + Math.round(pos.getY(i) * 500) + "," + Math.round(pos.getZ(i) * 500);
+    const acc = map.get(key);
+    const len = Math.hypot(acc[0], acc[1], acc[2]) || 1;
+    pos.setXYZ(
+      i,
+      pos.getX(i) + (acc[0] / len) * thickness,
+      pos.getY(i) + (acc[1] / len) * thickness,
+      pos.getZ(i) + (acc[2] / len) * thickness
+    );
+  }
+  pos.needsUpdate = true;
+  return geo;
+}
+
+function addOutlined(geo, mat, thickness = 0.036, parent = null) {
+  const group = new THREE.Group();
+  const mesh = new THREE.Mesh(geo, mat);
+  group.add(mesh);
+  if (thickness > 0) {
+    const outGeo = createOutlineGeometry(geo, thickness);
+    const outMesh = new THREE.Mesh(outGeo, matOutline);
+    group.add(outMesh);
+  }
+  if (parent) parent.add(group);
+  return group;
+}
+
+// Smooth rounded box helper for crisp cartoon buckle (zero outline corner spikes!)
+function makeRoundedBox(w, h, d, r = 0.04) {
+  const shape = new THREE.Shape();
+  const hw = w / 2, hh = h / 2;
+  const cr = Math.min(r, hw * 0.45, hh * 0.45);
+  shape.moveTo(-hw + cr, -hh);
+  shape.lineTo(hw - cr, -hh);
+  shape.quadraticCurveTo(hw, -hh, hw, -hh + cr);
+  shape.lineTo(hw, hh - cr);
+  shape.quadraticCurveTo(hw, hh, hw - cr, hh);
+  shape.lineTo(-hw + cr, hh);
+  shape.quadraticCurveTo(-hw, hh, -hw, hh - cr);
+  shape.lineTo(-hw, -hh + cr);
+  shape.quadraticCurveTo(-hw, -hh, -hw + cr, -hh);
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: d,
+    bevelEnabled: true,
+    bevelThickness: cr * 0.45,
+    bevelSize: cr * 0.45,
+    bevelSegments: 3,
+    curveSegments: 8
+  });
+  geo.center();
+  return geo;
+}
+
+// ===================== 2. BUILD THE 3D MOCHI-BLOB MASCOT =====================
+const root = new THREE.Group();
+scene.add(root);
+
+const bodyRig = new THREE.Group();
+root.add(bodyRig);
+
+// --- 2a. Smooth Round Egg/Mochi Body Profile (True smooth dome at top & bottom!) ---
+function bodyRadiusAtY(y) {
+  // y in [-0.94, 1.12]
+  const t = THREE.MathUtils.clamp((y + 0.94) / 2.06, 0, 1);
+  const u = t * 2 - 1; // [-1, 1]
+  // Smooth ellipsoid base sqrt(1 - u^2) ensures perfectly round cartoon dome at top & bottom!
+  const ellipse = Math.sqrt(Math.max(0, 1 - u * u));
+  // Slight pear/mochi wideness around belly (u ~ -0.22), gentle taper at forehead (u > 0.3)
+  const eggFactor = 1.04 - 0.14 * u + 0.06 * Math.exp(-Math.pow((u + 0.25) / 0.45, 2));
+  return Math.max(0.0001, 0.99 * ellipse * eggFactor);
+}
+
+const bodyPts = [];
+const BODY_STEPS = 56;
+for (let i = 0; i <= BODY_STEPS; i++) {
+  const t = i / BODY_STEPS;
+  // Cosine spacing gives extra-smooth vertex density at the top dome & bottom!
+  const tc = 0.5 - 0.5 * Math.cos(t * Math.PI);
+  const y = -0.94 + tc * 2.06;
+  let r = bodyRadiusAtY(y);
+  if (i === 0 || i === BODY_STEPS) r = 0.0001;
+  bodyPts.push(new THREE.Vector2(r, y));
+}
+const bodyGeo = new THREE.LatheGeometry(bodyPts, 56);
+bodyGeo.scale(1.03, 1.0, 0.93);
+addOutlined(bodyGeo, matWhite, 0.038, bodyRig);
+
+// --- 2b. Golden-Yellow Sleeveless Hoodie Vest (with front V-notch!) ---
+const vestSegs = 64;
+const vestRings = 22;
+const vestGeo = new THREE.BufferGeometry();
+const vestVerts = [];
+const vestIndices = [];
+const yBottom = -0.50;
+const yTopBase = 0.30;
+
+for (let iy = 0; iy <= vestRings; iy++) {
+  const v = iy / vestRings;
+  for (let ix = 0; ix <= vestSegs; ix++) {
+    const u = ix / vestSegs;
+    const angle = u * Math.PI * 2; // 0 = +X, PI/2 = +Z (front)
+    const sinA = Math.sin(angle);
+    const cosA = Math.cos(angle);
+
+    // Front V-notch dip at top of vest
+    const angularDistFromFront = Math.abs(Math.atan2(cosA, sinA));
+    const vNotch = Math.max(0, 1 - angularDistFromFront / 0.65);
+    const yTop = yTopBase - Math.pow(vNotch, 1.15) * 0.44 + (sinA < 0 ? 0.05 * (-sinA) : 0);
+
+    const y = THREE.MathUtils.lerp(yBottom, yTop, v);
+    const baseR = bodyRadiusAtY(y);
+    const puff = 0.075 + 0.025 * Math.sin(v * Math.PI);
+    const r = baseR + puff;
+    vestVerts.push(cosA * r * 1.03, y, sinA * r * 0.93);
+  }
+}
+for (let iy = 0; iy < vestRings; iy++) {
+  for (let ix = 0; ix < vestSegs; ix++) {
+    const a = iy * (vestSegs + 1) + ix;
+    const b = a + vestSegs + 1;
+    vestIndices.push(a, a + 1, b);
+    vestIndices.push(b, a + 1, b + 1);
+  }
+}
+vestGeo.setAttribute("position", new THREE.Float32BufferAttribute(vestVerts, 3));
+vestGeo.setIndex(vestIndices);
+vestGeo.computeVertexNormals();
+const vestMat = matYellow.clone();
+vestMat.side = THREE.DoubleSide;
+addOutlined(vestGeo, vestMat, 0.032, bodyRig);
+
+// Vest Bottom Ribbed Hem Band
+const hemPts = [];
+for (let i = 0; i <= 12; i++) {
+  const t = i / 12;
+  const y = -0.58 + t * 0.12;
+  const r = bodyRadiusAtY(y) + 0.082 + Math.sin(t * Math.PI) * 0.012;
+  hemPts.push(new THREE.Vector2(r, y));
+}
+const hemGeo = new THREE.LatheGeometry(hemPts, 52);
+hemGeo.scale(1.03, 1.0, 0.93);
+addOutlined(hemGeo, matYellowHem, 0.030, bodyRig);
+
+// Crisp black seam line above hem
+const seamPts = [];
+for (let i = 0; i <= 64; i++) {
+  const a = (i / 64) * Math.PI * 2;
+  const r = bodyRadiusAtY(-0.46) + 0.095;
+  seamPts.push(new THREE.Vector3(Math.cos(a) * r * 1.03, -0.46, Math.sin(a) * r * 0.93));
+}
+bodyRig.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(seamPts, true), 64, 0.013, 6, true), matLine));
+
+// --- 2c. Puffy Rolled Collar & Folded Back Hood ---
+const collarPts = [];
+const COLLAR_N = 48;
+for (let i = 0; i <= COLLAR_N; i++) {
+  const u = i / COLLAR_N;
+  const angle = u * Math.PI * 2;
+  const sinA = Math.sin(angle);
+  const cosA = Math.cos(angle);
+  const angularDistFromFront = Math.abs(Math.atan2(cosA, sinA));
+  const vNotch = Math.max(0, 1 - angularDistFromFront / 0.65);
+  const y = yTopBase - Math.pow(vNotch, 1.15) * 0.44 + (sinA < 0 ? 0.07 * (-sinA) : 0.01);
+  const r = bodyRadiusAtY(y) + 0.085 + (sinA < 0 ? 0.06 * (-sinA) : 0);
+  collarPts.push(new THREE.Vector3(cosA * r * 1.03, y, sinA * r * 0.93));
+}
+const collarGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(collarPts, true), 64, 0.074, 12, true);
+addOutlined(collarGeo, matYellow, 0.026, bodyRig);
+
+// Big Rounded Folded Hood draped neatly on the back
+const hoodGeo = new THREE.SphereGeometry(0.84, 32, 24);
+hoodGeo.scale(1.16, 0.56, 0.62);
+const hoodGroup = addOutlined(hoodGeo, matYellow, 0.032, bodyRig);
+hoodGroup.position.set(0, 0.14, -0.58);
+hoodGroup.rotation.x = 0.28;
+
+// Subtle vertical hood center seam on the back
+const hoodSeamPts = [
+  new THREE.Vector3(0, 0.48, -0.78),
+  new THREE.Vector3(0, 0.26, -1.07),
+  new THREE.Vector3(0, 0.02, -1.09),
+  new THREE.Vector3(0, -0.20, -0.96)
+];
+bodyRig.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(hoodSeamPts), 20, 0.013, 6, false), matLine));
+
+// --- 2d. Two Orange Drawstrings with Smooth Pill Aglet Beads ---
+for (const side of [-1, 1]) {
+  const dsPts = [
+    new THREE.Vector3(side * 0.34, 0.10, 0.98),
+    new THREE.Vector3(side * 0.35, -0.05, 1.07),
+    new THREE.Vector3(side * 0.34, -0.22, 1.09),
+    new THREE.Vector3(side * 0.34, -0.34, 1.07)
+  ];
+  const dsGeo = new THREE.TubeGeometry(new THREE.CatmullRomCurve3(dsPts), 20, 0.035, 12, false);
+  addOutlined(dsGeo, matOrange, 0.022, bodyRig);
+
+  // Smooth rounded bead (sphere scaled into pill — zero outline spikes!)
+  const beadGeo = new THREE.SphereGeometry(0.056, 16, 12);
+  beadGeo.scale(1.0, 0.72, 1.0);
+  const bead = addOutlined(beadGeo, matOrange, 0.020, bodyRig);
+  bead.position.set(side * 0.34, -0.27, 1.088);
+
+  // Rounded tip cap at bottom of drawstring
+  const cap = addOutlined(new THREE.SphereGeometry(0.036, 12, 10), matOrange, 0.020, bodyRig);
+  cap.position.set(side * 0.34, -0.345, 1.07);
+}
+
+// --- 2e. Dark Gray Belt Strap (wraps cleanly around back & sides) ---
+const beltPts = [];
+for (let i = 0; i <= 48; i++) {
+  const ang = Math.PI * 0.88 + (i / 48) * (Math.PI * 1.24);
+  const r = bodyRadiusAtY(-0.51) + 0.102;
+  beltPts.push(new THREE.Vector3(Math.cos(ang) * r * 1.03, -0.51, Math.sin(ang) * r * 0.93));
+}
+addOutlined(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(beltPts, false), 44, 0.054, 10, false), matBelt, 0.022, bodyRig);
+
+// --- 2f. Red-and-Cyan Mini Sci-Fi Belt Buckle (Smooth Rounded Cartoon Geometry!) ---
+function buildSciFiBuckle() {
+  const g = new THREE.Group();
+  const redGeo = makeRoundedBox(0.42, 0.28, 0.11, 0.055);
+  addOutlined(redGeo, matRed, 0.024, g);
+
+  const darkGeo = makeRoundedBox(0.43, 0.088, 0.125, 0.03);
+  const darkM = addOutlined(darkGeo, matDarkGray, 0.018, g);
+  darkM.position.set(0, -0.10, 0.008);
+
+  const screenGeo = makeRoundedBox(0.16, 0.115, 0.03, 0.022);
+  const screenM = addOutlined(screenGeo, matCyan, 0.014, g);
+  screenM.position.set(-0.082, 0.022, 0.068);
+
+  const miniCyanGeo = makeRoundedBox(0.065, 0.065, 0.03, 0.015);
+  const miniCyanM = addOutlined(miniCyanGeo, matCyan, 0.012, g);
+  miniCyanM.position.set(0.098, 0.044, 0.068);
+
+  const dialOuter = addOutlined(makeRoundedBox(0.092, 0.092, 0.038, 0.02), matDarkGray, 0.012, g);
+  dialOuter.position.set(0.098, -0.082, 0.074);
+  const dialInner = new THREE.Mesh(makeRoundedBox(0.042, 0.042, 0.046, 0.01), matYellow);
+  dialInner.position.set(0.098, -0.082, 0.078);
+  g.add(dialInner);
+
+  const tabM = addOutlined(makeRoundedBox(0.11, 0.095, 0.075, 0.024), matRed, 0.018, g);
+  tabM.position.set(0.255, -0.015, -0.005);
+
+  return g;
+}
+
+const frontBuckle = buildSciFiBuckle();
+frontBuckle.position.set(0.41, -0.49, 0.99);
+frontBuckle.rotation.y = 0.36;
+frontBuckle.rotation.x = 0.10;
+bodyRig.add(frontBuckle);
+
+const backBuckle = buildSciFiBuckle();
+backBuckle.position.set(0.0, -0.51, -1.03);
+backBuckle.rotation.y = Math.PI;
+backBuckle.scale.setScalar(0.92);
+bodyRig.add(backBuckle);
+
+// --- 2g. Stubby White Arms (cleanly visible at sides of vest!) ---
+const leftArmPivot = new THREE.Group();
+leftArmPivot.position.set(-1.02, -0.02, 0.03);
+bodyRig.add(leftArmPivot);
+
+const rightArmPivot = new THREE.Group();
+rightArmPivot.position.set(1.02, -0.02, 0.03);
+bodyRig.add(rightArmPivot);
+
+function makeArm(side) {
+  const g = new THREE.Group();
+  const armGeo = new THREE.CapsuleGeometry(0.19, 0.34, 12, 20);
+  armGeo.scale(0.92, 1.0, 0.86);
+  const arm = addOutlined(armGeo, matWhite, 0.032, g);
+  arm.position.set(side * 0.17, -0.19, 0.03);
+  arm.rotation.z = side * 0.48;
+  return g;
+}
+leftArmPivot.add(makeArm(-1));
+rightArmPivot.add(makeArm(1));
+
+// --- 2h. Short Round White Feet ---
+for (const side of [-1, 1]) {
+  const footGeo = new THREE.SphereGeometry(0.24, 24, 18);
+  footGeo.scale(1.18, 0.58, 1.30);
+  const foot = addOutlined(footGeo, matWhite, 0.034, bodyRig);
+  foot.position.set(side * 0.47, -0.95, 0.06);
+  foot.rotation.y = side * -0.16;
+}
+
+// --- 2i. Cute Round White Tail (Back) ---
+const tailGeo = new THREE.SphereGeometry(0.21, 22, 18);
+const tail = addOutlined(tailGeo, matWhite, 0.032, bodyRig);
+tail.position.set(0, -0.73, -0.92);
+
+// --- 2j. Floppy Charcoal-Gray Antenna / Cowlick (Spring-Damper Physics!) ---
+const antennaPivot = new THREE.Group();
+antennaPivot.position.set(0, 1.09, 0.0);
+bodyRig.add(antennaPivot);
+
+// Smooth flat dark oval base flush on the dome
+const antBaseGeo = new THREE.SphereGeometry(0.17, 18, 14);
+antBaseGeo.scale(1.15, 0.32, 0.90);
+const antBase = addOutlined(antBaseGeo, matCharcoal, 0.024, antennaPivot);
+antBase.position.set(0, 0.015, 0);
+
+// Smooth curvy floppy antenna bending to the LEFT (-X)
+const antCurve = new THREE.CatmullRomCurve3([
+  new THREE.Vector3(0.0, 0.01, 0.0),
+  new THREE.Vector3(0.02, 0.28, 0.0),
+  new THREE.Vector3(-0.08, 0.48, 0.0),
+  new THREE.Vector3(-0.27, 0.43, 0.0),
+  new THREE.Vector3(-0.46, 0.30, 0.0),
+  new THREE.Vector3(-0.56, 0.33, 0.0)
+]);
+const ANT_SEG = 36;
+const ANT_RAD = 16;
+const antGeo = new THREE.TubeGeometry(antCurve, ANT_SEG, 1.0, ANT_RAD, false);
+const aPos = antGeo.attributes.position;
+for (let i = 0; i <= ANT_SEG; i++) {
+  const t = i / ANT_SEG;
+  const center = antCurve.getPointAt(t);
+  let r = 0.082;
+  if (t < 0.22) r = THREE.MathUtils.lerp(0.11, 0.078, t / 0.22);
+  else if (t < 0.65) r = THREE.MathUtils.lerp(0.078, 0.112, (t - 0.22) / 0.43);
+  else r = THREE.MathUtils.lerp(0.112, 0.142, (t - 0.65) / 0.35);
+  for (let j = 0; j <= ANT_RAD; j++) {
+    const idx = i * (ANT_RAD + 1) + j;
+    const vx = aPos.getX(idx) - center.x;
+    const vy = aPos.getY(idx) - center.y;
+    const vz = aPos.getZ(idx) - center.z;
+    aPos.setXYZ(idx, center.x + vx * r, center.y + vy * r, center.z + vz * r);
+  }
+}
+aPos.needsUpdate = true;
+antGeo.computeVertexNormals();
+addOutlined(antGeo, matCharcoal, 0.032, antennaPivot);
+
+const tipPt = antCurve.getPointAt(1.0);
+const antTip = addOutlined(new THREE.SphereGeometry(0.142, 18, 16), matCharcoal, 0.032, antennaPivot);
+antTip.position.copy(tipPt);
+
+// ===================== 3. CRISP 2D CARTOON FACE (CURVED PATCH + 512x512 CANVAS) =====================
+const faceCanvas = document.createElement("canvas");
+faceCanvas.width = 512;
+faceCanvas.height = 512;
+const fctx = faceCanvas.getContext("2d");
+
+const faceTex = new THREE.CanvasTexture(faceCanvas);
+faceTex.colorSpace = THREE.SRGBColorSpace;
+faceTex.anisotropy = 4;
+
+const fSegX = 28, fSegY = 20;
+const faceGeo = new THREE.BufferGeometry();
+const fVerts = [], fUvs = [], fIdx = [];
+for (let iy = 0; iy <= fSegY; iy++) {
+  const v = iy / fSegY;
+  const y = THREE.MathUtils.lerp(-0.08, 0.86, v);
+  const baseR = bodyRadiusAtY(y) + 0.022;
+  for (let ix = 0; ix <= fSegX; ix++) {
+    const u = ix / fSegX;
+    const az = THREE.MathUtils.lerp(-0.68, 0.68, u);
+    fVerts.push(Math.sin(az) * baseR * 1.03, y, Math.cos(az) * baseR * 0.93);
+    fUvs.push(u, v);
+  }
+}
+for (let iy = 0; iy < fSegY; iy++) {
+  for (let ix = 0; ix < fSegX; ix++) {
+    const a = iy * (fSegX + 1) + ix;
+    const b = a + fSegX + 1;
+    fIdx.push(a, a + 1, b);
+    fIdx.push(b, a + 1, b + 1);
+  }
+}
+faceGeo.setAttribute("position", new THREE.Float32BufferAttribute(fVerts, 3));
+faceGeo.setAttribute("uv", new THREE.Float32BufferAttribute(fUvs, 2));
+faceGeo.setIndex(fIdx);
+faceGeo.computeVertexNormals();
+
+const faceMat = new THREE.MeshBasicMaterial({
+  map: faceTex,
+  transparent: true,
+  depthWrite: false,
+  polygonOffset: true,
+  polygonOffsetFactor: -2
+});
+bodyRig.add(new THREE.Mesh(faceGeo, faceMat));
+
+const faceState = {
+  blinkL: 0, blinkR: 0, jawOpen: 0, smile: 0, gazeX: 0, gazeY: 0
+};
+let lastFaceKey = "";
+
+function drawEye(cx, cy, blink, isHappy, gazeX, gazeY, side) {
+  fctx.save();
+  fctx.strokeStyle = "#16181d";
+  fctx.lineCap = "round";
+  fctx.lineJoin = "round";
+
+  if (isHappy) {
+    fctx.lineWidth = 13;
+    fctx.beginPath();
+    if (side < 0) {
+      fctx.moveTo(cx - 42, cy - 26);
+      fctx.lineTo(cx + 34, cy + 4);
+      fctx.lineTo(cx - 42, cy + 28);
+    } else {
+      fctx.moveTo(cx + 42, cy - 26);
+      fctx.lineTo(cx - 34, cy + 4);
+      fctx.lineTo(cx + 42, cy + 28);
+    }
+    fctx.stroke();
+    fctx.restore();
+    return;
+  }
+
+  if (blink > 0.72) {
+    fctx.lineWidth = 12;
+    fctx.beginPath();
+    fctx.moveTo(cx - 52, cy + 4);
+    fctx.quadraticCurveTo(cx, cy + 38, cx + 52, cy + 4);
+    fctx.stroke();
+    fctx.restore();
+    return;
+  }
+
+  const openH = Math.max(14, 62 * (1 - blink * 0.85));
+  const w = 60;
+  const topY = cy - 16 + blink * 28;
+
+  const bowl = new Path2D();
+  bowl.moveTo(cx - w, topY);
+  bowl.lineTo(cx + w, topY);
+  bowl.bezierCurveTo(cx + w, topY + openH * 1.15, cx - w, topY + openH * 1.15, cx - w, topY);
+  bowl.closePath();
+
+  fctx.fillStyle = "#ffffff";
+  fctx.fill(bowl);
+
+  fctx.save();
+  fctx.clip(bowl);
+  const px = cx + 10 + gazeX * 18;
+  const py = topY + 6 + gazeY * 12;
+  fctx.beginPath();
+  fctx.arc(px, py, 27, 0, Math.PI * 2);
+  fctx.fillStyle = "#16181d";
+  fctx.fill();
+  fctx.restore();
+
+  fctx.lineWidth = 11;
+  fctx.beginPath();
+  fctx.moveTo(cx - w - 5, topY);
+  fctx.lineTo(cx + w + 5, topY);
+  fctx.stroke();
+
+  fctx.lineWidth = 10;
+  fctx.stroke(bowl);
+  fctx.restore();
+}
+
+function drawMouth(cx, cy, jawOpen, smile) {
+  fctx.save();
+  fctx.strokeStyle = "#16181d";
+  fctx.lineCap = "round";
+  fctx.lineJoin = "round";
+
+  if (jawOpen < 0.11) {
+    const spread = 28 + smile * 6;
+    fctx.lineWidth = 11;
+    fctx.beginPath();
+    fctx.moveTo(cx - spread * 1.45, cy - 2);
+    fctx.quadraticCurveTo(cx - spread * 0.72, cy + 28, cx, cy + 4);
+    fctx.quadraticCurveTo(cx + spread * 0.72, cy + 28, cx + spread * 1.45, cy - 2);
+    fctx.stroke();
+    fctx.restore();
+    return;
+  }
+
+  // Use Path2D so mouth outline is ALWAYS stroked cleanly (never the tongue path!)
+  const openAmt = THREE.MathUtils.clamp((jawOpen - 0.08) / 0.62, 0.12, 1.0);
+  const mw = 34 + openAmt * 22 + smile * 18;
+  const mh = 20 + openAmt * 66;
+  const topY = cy - 10;
+
+  const mouthPath = new Path2D();
+  if (smile > 0.45) {
+    mouthPath.moveTo(cx - mw, topY);
+    mouthPath.quadraticCurveTo(cx, topY + 12, cx + mw, topY);
+    mouthPath.bezierCurveTo(cx + mw * 0.95, topY + mh * 1.25, cx - mw * 0.95, topY + mh * 1.25, cx - mw, topY);
+  } else {
+    mouthPath.ellipse(cx, topY + mh * 0.5, mw * 0.84, mh * 0.62, 0, 0, Math.PI * 2);
+  }
+  mouthPath.closePath();
+
+  fctx.fillStyle = "#5f1e28";
+  fctx.fill(mouthPath);
+
+  // Pink tongue clipped strictly inside mouthPath
+  fctx.save();
+  fctx.clip(mouthPath);
+  fctx.beginPath();
+  fctx.ellipse(cx, topY + mh * 0.90, mw * 0.76, mh * 0.48, 0, 0, Math.PI * 2);
+  fctx.fillStyle = "#ff789a";
+  fctx.fill();
+  fctx.lineWidth = 7;
+  fctx.strokeStyle = "#16181d";
+  fctx.stroke();
+  fctx.restore();
+
+  // Crisp bold black outline around the mouthPath itself
+  fctx.lineWidth = 11;
+  fctx.strokeStyle = "#16181d";
+  fctx.stroke(mouthPath);
+
+  fctx.restore();
+}
+
+function redrawFace(force = false) {
+  const key = [
+    Math.round(faceState.blinkL * 25),
+    Math.round(faceState.blinkR * 25),
+    Math.round(faceState.jawOpen * 25),
+    Math.round(faceState.smile * 15),
+    Math.round(faceState.gazeX * 15),
+    Math.round(faceState.gazeY * 15)
+  ].join("|");
+  if (!force && key === lastFaceKey) return;
+  lastFaceKey = key;
+
+  fctx.clearRect(0, 0, 512, 512);
+  const isHappy = faceState.smile > 0.52 && faceState.jawOpen > 0.28;
+  drawEye(156, 224, faceState.blinkL, isHappy, faceState.gazeX, faceState.gazeY, -1);
+  drawEye(356, 224, faceState.blinkR, isHappy, faceState.gazeX, faceState.gazeY, 1);
+  drawMouth(256, 302, faceState.jawOpen, faceState.smile);
+  faceTex.needsUpdate = true;
+}
+redrawFace(true);
+
+// ===================== 4. MOTION & SPRING PHYSICS STATE =====================
+const target = {
+  yaw: 0, pitch: 0, roll: 0,
+  tx: 0, ty: 0, tz: 0,
+  blinkL: 0, blinkR: 0, jawOpen: 0, smile: 0,
+  gazeX: 0, gazeY: 0
+};
+const smooth = {
+  yaw: 0, pitch: 0, roll: 0,
+  tx: 0, ty: 0, tz: 0,
+  blinkL: 0, blinkR: 0, jawOpen: 0, smile: 0,
+  gazeX: 0, gazeY: 0
+};
+const calib = { yaw: 0, pitch: 0, roll: 0, tx: 0, ty: 0 };
+let latestRaw = { yaw: 0, pitch: 0, roll: 0, tx: 0, ty: 0 };
+
+const antSpring = { rx: 0, rz: 0, vx: 0, vz: 0 };
+let prevYaw = 0, prevPitch = 0, prevRoll = 0;
+
+let dragYaw = 0, dragPitch = 0;
+let isDragging = false, dragStartX = 0, dragStartY = 0, dragMoved = false;
+let pokeAmt = 0;
+
+let nextAutoBlink = performance.now() + 2600;
+let autoBlinkEnd = 0;
+
+let camActive = false;
+let demoActive = false;
+let mirrored = true;
+let showPip = true;
+let manualOverride = null;
+
+// ===================== 5. MEDIAPIPE FACE LANDMARKER =====================
+const video = document.getElementById("video");
+const pipWrap = document.getElementById("pipWrap");
+const dot = document.getElementById("dot");
+const statusText = document.getElementById("statusText");
+const btnCam = document.getElementById("btnCam");
+
+let faceLandmarker = null;
+let mediaStream = null;
+let lastVideoTime = -1;
+let wakeLock = null;
+
+function setStatus(text, state = "") {
+  statusText.textContent = text;
+  dot.className = state;
+}
+
+async function keepAwake() {
+  try {
+    if ("wakeLock" in navigator && !wakeLock) {
+      wakeLock = await navigator.wakeLock.request("screen");
+      wakeLock.addEventListener("release", () => { wakeLock = null; });
+    }
+  } catch (e) {}
+}
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && (camActive || demoActive)) keepAwake();
+});
+
+async function ensureLandmarker() {
+  if (faceLandmarker) return faceLandmarker;
+  setStatus("正在加载面部动捕模型...", "loading");
+  const vision = await import("https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/vision_bundle.mjs");
+  const fileset = await vision.FilesetResolver.forVisionTasks(
+    "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14/wasm"
+  );
+  faceLandmarker = await vision.FaceLandmarker.createFromOptions(fileset, {
+    baseOptions: {
+      modelAssetPath: "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+      delegate: "GPU"
+    },
+    outputFaceBlendshapes: true,
+    outputFacialTransformationMatrixes: true,
+    runningMode: "VIDEO",
+    numFaces: 1
+  });
+  return faceLandmarker;
+}
+
+const tmpMat = new THREE.Matrix4();
+const tmpEuler = new THREE.Euler(0, 0, 0, "YXZ");
+
+function processTracking(now) {
+  if (!camActive || !faceLandmarker || video.readyState < 2) return;
+  if (video.currentTime === lastVideoTime) return;
+  lastVideoTime = video.currentTime;
+
+  const res = faceLandmarker.detectForVideo(video, now);
+  if (res.facialTransformationMatrixes && res.facialTransformationMatrixes.length > 0) {
+    tmpMat.fromArray(res.facialTransformationMatrixes[0].data);
+    tmpEuler.setFromRotationMatrix(tmpMat, "YXZ");
+
+    const rawYaw = tmpEuler.y;
+    const rawPitch = tmpEuler.x;
+    const rawRoll = tmpEuler.z;
+    const rawTx = res.facialTransformationMatrixes[0].data[12] / 35;
+    const rawTy = res.facialTransformationMatrixes[0].data[13] / 35;
+
+    latestRaw = { yaw: rawYaw, pitch: rawPitch, roll: rawRoll, tx: rawTx, ty: rawTy };
+
+    const dir = mirrored ? -1 : 1;
+    target.yaw = THREE.MathUtils.clamp((rawYaw - calib.yaw) * 1.45 * dir, -0.85, 0.85);
+    target.pitch = THREE.MathUtils.clamp((rawPitch - calib.pitch) * 1.32, -0.58, 0.58);
+    target.roll = THREE.MathUtils.clamp((rawRoll - calib.roll) * 1.18 * dir, -0.55, 0.55);
+    target.tx = THREE.MathUtils.clamp((rawTx - calib.tx) * 0.45 * dir, -0.45, 0.45);
+    target.ty = THREE.MathUtils.clamp((rawTy - calib.ty) * 0.35, -0.32, 0.32);
+  }
+
+  if (res.faceBlendshapes && res.faceBlendshapes.length > 0) {
+    const cats = res.faceBlendshapes[0].categories;
+    const bs = {};
+    for (let i = 0; i < cats.length; i++) bs[cats[i].categoryName] = cats[i].score;
+
+    const bL = bs.eyeBlinkLeft || 0;
+    const bR = bs.eyeBlinkRight || 0;
+    target.blinkL = mirrored ? bR : bL;
+    target.blinkR = mirrored ? bL : bR;
+    target.jawOpen = THREE.MathUtils.clamp((bs.jawOpen || 0) * 1.45, 0, 1);
+    target.smile = ((bs.mouthSmileLeft || 0) + (bs.mouthSmileRight || 0)) * 0.5;
+
+    const lookOutL = bs.eyeLookOutLeft || 0;
+    const lookInL = bs.eyeLookInLeft || 0;
+    const lookUp = ((bs.eyeLookUpLeft || 0) + (bs.eyeLookUpRight || 0)) * 0.5;
+    const lookDown = ((bs.eyeLookDownLeft || 0) + (bs.eyeLookDownRight || 0)) * 0.5;
+    target.gazeX = THREE.MathUtils.clamp((lookInL - lookOutL) * (mirrored ? -1 : 1), -1, 1);
+    target.gazeY = THREE.MathUtils.clamp(lookDown - lookUp, -1, 1);
+  }
+}
+
+async function startCamera() {
+  if (demoActive) toggleDemo(false);
+  btnCam.disabled = true;
+  try {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("当前浏览器不支持摄像头权限，请用手机 Chrome 打开 HTTPS 链接");
+    }
+    setStatus("正在请求前置摄像头...", "loading");
+    mediaStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } },
+      audio: false
+    });
+    video.srcObject = mediaStream;
+    await video.play();
+    await ensureLandmarker();
+
+    camActive = true;
+    btnCam.textContent = "停止摄像头";
+    btnCam.classList.add("active");
+    pipWrap.classList.toggle("show", showPip);
+    setStatus("动捕运行中 · 转头/点头/眨眼/张嘴都会同步", "live");
+    keepAwake();
+  } catch (err) {
+    stopCamera(false);
+    const msg = err && err.name === "NotAllowedError"
+      ? "摄像头权限被拒绝，请在浏览器地址栏允许相机权限"
+      : ("开启失败：" + (err && err.message ? err.message : "请检查相机权限"));
+    setStatus(msg, "err");
+  } finally {
+    btnCam.disabled = false;
+  }
+}
+
+function stopCamera(updateMsg = true) {
+  camActive = false;
+  if (mediaStream) {
+    mediaStream.getTracks().forEach(t => t.stop());
+    mediaStream = null;
+  }
+  video.srcObject = null;
+  pipWrap.classList.remove("show");
+  btnCam.textContent = "开启摄像头动捕";
+  btnCam.classList.remove("active");
+  if (updateMsg) setStatus("摄像头已关闭 · 可拖动团子或点「测试动作」", "");
+}
+
+// ===================== 6. CONTROLS & INTERACTIONS =====================
+btnCam.addEventListener("click", () => {
+  if (camActive) stopCamera(true);
+  else startCamera();
+});
+
+document.getElementById("btnReset").addEventListener("click", () => {
+  if (camActive) {
+    calib.yaw = latestRaw.yaw;
+    calib.pitch = latestRaw.pitch;
+    calib.roll = latestRaw.roll;
+    calib.tx = latestRaw.tx;
+    calib.ty = latestRaw.ty;
+    setStatus("已重置正面基准角度", "live");
+  } else {
+    dragYaw = 0;
+    dragPitch = 0;
+    pokeAmt = 0.7;
+    setStatus("已回到正面视角", "");
+  }
+});
+
+const btnDemo = document.getElementById("btnDemo");
+function toggleDemo(force) {
+  demoActive = typeof force === "boolean" ? force : !demoActive;
+  if (demoActive && camActive) stopCamera(false);
+  btnDemo.classList.toggle("on", demoActive);
+  btnDemo.textContent = demoActive ? "停止演示" : "测试动作";
+  if (demoActive) {
+    setStatus("测试动作演示中 · 转头/点头/眨眼/大笑说话", "live");
+    keepAwake();
+  } else if (!camActive) {
+    setStatus("待机中 · 可开启摄像头动捕或拖动团子", "");
+  }
+}
+btnDemo.addEventListener("click", () => toggleDemo());
+
+document.querySelectorAll(".bgBtn[data-bg]").forEach(btn => {
+  btn.addEventListener("click", () => {
+    document.querySelectorAll(".bgBtn[data-bg]").forEach(b => b.classList.remove("on"));
+    btn.classList.add("on");
+    const c = btn.dataset.bg;
+    wrap.style.background = c;
+    document.body.style.background = c;
+  });
+});
+
+const btnMirror = document.getElementById("btnMirror");
+btnMirror.addEventListener("click", () => {
+  mirrored = !mirrored;
+  btnMirror.classList.toggle("on", mirrored);
+  btnMirror.textContent = mirrored ? "镜像:开" : "镜像:关";
+  video.classList.toggle("unmirrored", !mirrored);
+});
+
+const btnPip = document.getElementById("btnPip");
+btnPip.addEventListener("click", () => {
+  showPip = !showPip;
+  btnPip.classList.toggle("on", showPip);
+  btnPip.textContent = showPip ? "小窗:开" : "小窗:关";
+  if (camActive) pipWrap.classList.toggle("show", showPip);
+});
+
+const pureHint = document.getElementById("pureHint");
+let hintTimer = null;
+function setPure(on) {
+  document.body.classList.toggle("pure", on);
+  clearTimeout(hintTimer);
+  if (on) {
+    pureHint.classList.add("show");
+    hintTimer = setTimeout(() => pureHint.classList.remove("show"), 2600);
+  } else {
+    pureHint.classList.remove("show");
+  }
+}
+document.getElementById("btnPure").addEventListener("click", () => setPure(true));
+
+let lastTapTime = 0;
+wrap.addEventListener("pointerdown", (e) => {
+  if (document.body.classList.contains("pure")) return;
+  isDragging = true;
+  dragMoved = false;
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+});
+window.addEventListener("pointermove", (e) => {
+  if (!isDragging || camActive) return;
+  const dx = e.clientX - dragStartX;
+  const dy = e.clientY - dragStartY;
+  if (Math.hypot(dx, dy) > 6) dragMoved = true;
+  dragYaw = THREE.MathUtils.clamp(dragYaw + dx * 0.0085, -Math.PI, Math.PI);
+  dragPitch = THREE.MathUtils.clamp(dragPitch + dy * 0.006, -0.55, 0.55);
+  dragStartX = e.clientX;
+  dragStartY = e.clientY;
+});
+window.addEventListener("pointerup", () => {
+  if (document.body.classList.contains("pure")) {
+    const now = performance.now();
+    if (now - lastTapTime < 350) {
+      setPure(false);
+      lastTapTime = 0;
+    } else {
+      lastTapTime = now;
+    }
+    return;
+  }
+  if (isDragging && !dragMoved) {
+    pokeAmt = 1.0;
+  }
+  isDragging = false;
+});
+
+window.addEventListener("resize", () => {
+  updateCameraFraming();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+window.__vpiDebug = {
+  setPose(p) { manualOverride = p; },
+  setBg(hex) { wrap.style.background = hex; document.body.style.background = hex; },
+  setPure(on) { setPure(on); },
+  toggleDemo(on) { toggleDemo(on); },
+  getState() { return { smooth, faceState, camActive, demoActive }; }
+};
+
+// ===================== 7. ANIMATION LOOP =====================
+let lastTime = performance.now();
+
+function animate(now) {
+  requestAnimationFrame(animate);
+  const dt = Math.min((now - lastTime) / 1000, 0.05);
+  lastTime = now;
+  const t = now / 1000;
+
+  if (manualOverride) {
+    Object.assign(target, {
+      yaw: 0, pitch: 0, roll: 0, tx: 0, ty: 0, tz: 0,
+      blinkL: 0, blinkR: 0, jawOpen: 0, smile: 0, gazeX: 0, gazeY: 0,
+      ...manualOverride
+    });
+    Object.assign(smooth, target);
+  } else if (camActive) {
+    processTracking(now);
+  } else if (demoActive) {
+    target.yaw = Math.sin(t * 1.35) * 0.52;
+    target.pitch = Math.sin(t * 2.1) * 0.22;
+    target.roll = Math.cos(t * 1.1) * 0.18;
+    target.tx = Math.sin(t * 1.35) * 0.12;
+    target.ty = Math.sin(t * 2.1) * 0.06;
+    const talkCycle = Math.sin(t * 7.5);
+    const speakBurst = (t % 3.2) < 2.1;
+    target.jawOpen = speakBurst ? Math.max(0, talkCycle * 0.55 + 0.35) : 0;
+    target.smile = (t % 6.4) > 3.6 ? 0.85 : 0.15;
+    target.gazeX = Math.sin(t * 1.35) * 0.5;
+    target.gazeY = Math.sin(t * 2.1) * 0.3;
+    if (now > nextAutoBlink && now > autoBlinkEnd) {
+      autoBlinkEnd = now + 150;
+      nextAutoBlink = now + 2400 + Math.random() * 1800;
+    }
+    const bl = now < autoBlinkEnd ? 1 : 0;
+    target.blinkL = bl;
+    target.blinkR = bl;
+  } else {
+    target.yaw = dragYaw + Math.sin(t * 0.65) * 0.05;
+    target.pitch = dragPitch + Math.sin(t * 0.9) * 0.03;
+    target.roll = Math.sin(t * 0.55) * 0.035;
+    target.tx = 0;
+    target.ty = 0;
+    target.jawOpen = pokeAmt > 0.25 ? pokeAmt * 0.65 : 0;
+    target.smile = pokeAmt > 0.25 ? 0.85 : 0;
+    target.gazeX = Math.sin(t * 0.8) * 0.15;
+    target.gazeY = 0;
+
+    if (now > nextAutoBlink && now > autoBlinkEnd) {
+      autoBlinkEnd = now + 145;
+      nextAutoBlink = now + 2500 + Math.random() * 2500;
+    }
+    const bl = now < autoBlinkEnd ? 1 : 0;
+    target.blinkL = bl;
+    target.blinkR = bl;
+  }
+
+  if (!manualOverride) {
+    const rAlpha = 1 - Math.exp(-dt * 12);
+    const fAlpha = 1 - Math.exp(-dt * 20);
+    smooth.yaw += (target.yaw - smooth.yaw) * rAlpha;
+    smooth.pitch += (target.pitch - smooth.pitch) * rAlpha;
+    smooth.roll += (target.roll - smooth.roll) * rAlpha;
+    smooth.tx += (target.tx - smooth.tx) * rAlpha;
+    smooth.ty += (target.ty - smooth.ty) * rAlpha;
+
+    smooth.blinkL += (target.blinkL - smooth.blinkL) * fAlpha;
+    smooth.blinkR += (target.blinkR - smooth.blinkR) * fAlpha;
+    smooth.jawOpen += (target.jawOpen - smooth.jawOpen) * fAlpha;
+    smooth.smile += (target.smile - smooth.smile) * fAlpha;
+    smooth.gazeX += (target.gazeX - smooth.gazeX) * fAlpha;
+    smooth.gazeY += (target.gazeY - smooth.gazeY) * fAlpha;
+  }
+
+  pokeAmt *= Math.exp(-dt * 6.5);
+  const breath = Math.sin(t * 2.2);
+  const talkBounce = smooth.jawOpen > 0.15 ? Math.sin(t * 16) * 0.016 * smooth.jawOpen : 0;
+  const sx = 1 - breath * 0.014 + pokeAmt * 0.12 - talkBounce * 0.5;
+  const sy = 1 + breath * 0.018 - pokeAmt * 0.11 + talkBounce;
+
+  bodyRig.position.set(smooth.tx, smooth.ty + breath * 0.025 + talkBounce * 0.8, 0);
+  bodyRig.rotation.set(smooth.pitch, smooth.yaw, smooth.roll);
+  bodyRig.scale.set(sx, sy, sx);
+
+  const armSway = Math.sin(t * 2.2) * 0.06 + smooth.jawOpen * 0.14;
+  leftArmPivot.rotation.z = -armSway - smooth.roll * 0.25;
+  rightArmPivot.rotation.z = armSway - smooth.roll * 0.25;
+
+  const dYaw = (smooth.yaw - prevYaw) / Math.max(dt, 0.008);
+  const dPitch = (smooth.pitch - prevPitch) / Math.max(dt, 0.008);
+  const dRoll = (smooth.roll - prevRoll) / Math.max(dt, 0.008);
+  prevYaw = smooth.yaw; prevPitch = smooth.pitch; prevRoll = smooth.roll;
+
+  const targetAntZ = THREE.MathUtils.clamp(-dYaw * 0.09 - dRoll * 0.12 - smooth.roll * 0.35 + Math.sin(t * 2.4) * 0.04, -0.55, 0.55);
+  const targetAntX = THREE.MathUtils.clamp(-dPitch * 0.11 - smooth.pitch * 0.28 + pokeAmt * 0.35, -0.45, 0.45);
+  const stiff = 85, damp = 8.5;
+  antSpring.vz += ((targetAntZ - antSpring.rz) * stiff - antSpring.vz * damp) * dt;
+  antSpring.vx += ((targetAntX - antSpring.rx) * stiff - antSpring.vx * damp) * dt;
+  antSpring.rz = THREE.MathUtils.clamp(antSpring.rz + antSpring.vz * dt, -0.65, 0.65);
+  antSpring.rx = THREE.MathUtils.clamp(antSpring.rx + antSpring.vx * dt, -0.55, 0.55);
+  antennaPivot.rotation.set(antSpring.rx, 0, antSpring.rz);
+
+  faceState.blinkL = smooth.blinkL;
+  faceState.blinkR = smooth.blinkR;
+  faceState.jawOpen = smooth.jawOpen;
+  faceState.smile = smooth.smile;
+  faceState.gazeX = smooth.gazeX;
+  faceState.gazeY = smooth.gazeY;
+  redrawFace();
+
+  renderer.render(scene, camera);
+}
+requestAnimationFrame(animate);
+</script>
+</body>
+</html>

@@ -646,7 +646,7 @@ function drawEye(cx, cy, blink, isHappy, gazeX, gazeY, side, wide) {
     return;
   }
 
-  if (blink > 0.58) {
+  if (blink > 0.42) {
     fctx.lineWidth = 12;
     fctx.beginPath();
     fctx.moveTo(cx - 52, cy + 4);
@@ -659,7 +659,7 @@ function drawEye(cx, cy, blink, isHappy, gazeX, gazeY, side, wide) {
   const wAmt = THREE.MathUtils.clamp(wide || 0, 0, 1);
   const blinkK = THREE.MathUtils.clamp(blink, 0, 1);
   const w = 60 + wAmt * 6;
-  const openH = Math.max(14, (62 + wAmt * 52) * (1 - blinkK * 0.85));
+  const openH = Math.max(4, (62 + wAmt * 52) * (1 - blinkK * 1.45));
   const topY = cy - 16 - wAmt * 28 + blinkK * 28;
   const topLift = wAmt * 46;
 
@@ -896,9 +896,18 @@ function processTracking(now) {
     const bs = {};
     for (let i = 0; i < cats.length; i++) bs[cats[i].categoryName] = cats[i].score;
 
-    const mapBlink = (v) => THREE.MathUtils.clamp((v - 0.16) / 0.34, 0, 1);
-    const bL = mapBlink(bs.eyeBlinkLeft || 0);
-    const bR = mapBlink(bs.eyeBlinkRight || 0);
+    const mapBlink = (v) => THREE.MathUtils.clamp((v - 0.12) / 0.22, 0, 1);
+    let bL = mapBlink(bs.eyeBlinkLeft || 0);
+    let bR = mapBlink(bs.eyeBlinkRight || 0);
+    const lm = res.faceLandmarks && res.faceLandmarks[0];
+    if (lm && lm.length > 390) {
+      const dist = (a, b) => Math.hypot(lm[a].x - lm[b].x, lm[a].y - lm[b].y);
+      const earL = dist(159, 145) / (dist(33, 133) + 1e-5);
+      const earR = dist(386, 374) / (dist(362, 263) + 1e-5);
+      const earToBlink = (ear) => THREE.MathUtils.clamp((0.23 - ear) / 0.08, 0, 1);
+      bL = Math.max(bL, earToBlink(earL));
+      bR = Math.max(bR, earToBlink(earR));
+    }
     target.blinkL = mirrored ? bR : bL;
     target.blinkR = mirrored ? bL : bR;
     target.jawOpen = THREE.MathUtils.clamp((bs.jawOpen || 0) * 1.45, 0, 1);

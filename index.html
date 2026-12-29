@@ -646,7 +646,7 @@ function drawEye(cx, cy, blink, isHappy, gazeX, gazeY, side, wide) {
     return;
   }
 
-  if (blink > 0.72) {
+  if (blink > 0.58) {
     fctx.lineWidth = 12;
     fctx.beginPath();
     fctx.moveTo(cx - 52, cy + 4);
@@ -896,8 +896,9 @@ function processTracking(now) {
     const bs = {};
     for (let i = 0; i < cats.length; i++) bs[cats[i].categoryName] = cats[i].score;
 
-    const bL = bs.eyeBlinkLeft || 0;
-    const bR = bs.eyeBlinkRight || 0;
+    const mapBlink = (v) => THREE.MathUtils.clamp((v - 0.16) / 0.34, 0, 1);
+    const bL = mapBlink(bs.eyeBlinkLeft || 0);
+    const bR = mapBlink(bs.eyeBlinkRight || 0);
     target.blinkL = mirrored ? bR : bL;
     target.blinkR = mirrored ? bL : bR;
     target.jawOpen = THREE.MathUtils.clamp((bs.jawOpen || 0) * 1.45, 0, 1);
@@ -1044,11 +1045,13 @@ function setPure(on) {
 }
 document.getElementById("btnPure").addEventListener("click", () => setPure(true));
 
-let eyeMode = "auto"; // auto | half | full
+let eyeMode = "auto"; // auto | half | full | closed
+const EYE_LABELS = { auto: "眼型:自动", half: "眼型:半开", full: "眼型:全开", closed: "眼型:闭眼" };
+const EYE_ORDER = ["auto", "half", "full", "closed"];
 const btnEyes = document.getElementById("btnEyes");
 btnEyes.addEventListener("click", () => {
-  eyeMode = eyeMode === "auto" ? "half" : eyeMode === "half" ? "full" : "auto";
-  btnEyes.textContent = eyeMode === "auto" ? "眼型:自动" : eyeMode === "half" ? "眼型:半开" : "眼型:全开";
+  eyeMode = EYE_ORDER[(EYE_ORDER.indexOf(eyeMode) + 1) % EYE_ORDER.length];
+  btnEyes.textContent = EYE_LABELS[eyeMode];
   btnEyes.classList.toggle("on", eyeMode !== "half");
 });
 
@@ -1095,7 +1098,7 @@ window.addEventListener("resize", () => {
 
 window.__vpiDebug = {
   setPose(p) { manualOverride = p; },
-  setEyeMode(m) { eyeMode = m; btnEyes.textContent = m === "auto" ? "眼型:自动" : m === "half" ? "眼型:半开" : "眼型:全开"; },
+  setEyeMode(m) { eyeMode = m; btnEyes.textContent = EYE_LABELS[m] || "眼型:自动"; },
   setBg(hex) { wrap.style.background = hex; document.body.style.background = hex; },
   setPure(on) { setPure(on); },
   toggleDemo(on) { toggleDemo(on); },
@@ -1170,8 +1173,9 @@ function animate(now) {
     smooth.tx += (target.tx - smooth.tx) * rAlpha;
     smooth.ty += (target.ty - smooth.ty) * rAlpha;
 
-    smooth.blinkL += (target.blinkL - smooth.blinkL) * fAlpha;
-    smooth.blinkR += (target.blinkR - smooth.blinkR) * fAlpha;
+    const bAlpha = 1 - Math.exp(-dt * 26);
+    smooth.blinkL += (target.blinkL - smooth.blinkL) * bAlpha;
+    smooth.blinkR += (target.blinkR - smooth.blinkR) * bAlpha;
     smooth.jawOpen += (target.jawOpen - smooth.jawOpen) * fAlpha;
     smooth.smile += (target.smile - smooth.smile) * fAlpha;
     smooth.gazeX += (target.gazeX - smooth.gazeX) * fAlpha;
@@ -1224,8 +1228,9 @@ function animate(now) {
   antSpring.rx = THREE.MathUtils.clamp(antSpring.rx + antSpring.vx * dt, -0.55, 0.55);
   antennaPivot.rotation.set(antSpring.rx, 0, antSpring.rz);
 
-  faceState.blinkL = smooth.blinkL;
-  faceState.blinkR = smooth.blinkR;
+  const forceClosed = eyeMode === "closed" || (manualOverride && manualOverride.eyeMode === "closed");
+  faceState.blinkL = forceClosed ? 1 : smooth.blinkL;
+  faceState.blinkR = forceClosed ? 1 : smooth.blinkR;
   faceState.jawOpen = smooth.jawOpen;
   faceState.smile = smooth.smile;
   faceState.gazeX = smooth.gazeX;
